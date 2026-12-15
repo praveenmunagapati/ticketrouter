@@ -39,8 +39,8 @@ stages:
       size: 5815
     - path: src/features.py
       hash: md5
-      md5: f3bdbbef51aa63884a2ca3b2152ef407
-      size: 4698
+      md5: 5317115eda379527c6a51b8098a0ff1c
+      size: 4783
     params:
       params.yaml:
         baseline:
@@ -61,7 +61,7 @@ stages:
     outs:
     - path: metrics/baseline.json
       hash: md5
-      md5: 7fb2b353ea6ff9fc505813df133d4403
+      md5: f92a6a593c3704e56ab05765c7ff9b6c
       size: 191
   train:
     cmd: python -m src.train
@@ -73,8 +73,8 @@ stages:
       nfiles: 3
     - path: src/features.py
       hash: md5
-      md5: f3bdbbef51aa63884a2ca3b2152ef407
-      size: 4698
+      md5: 5317115eda379527c6a51b8098a0ff1c
+      size: 4783
     - path: src/mlflow_model.py
       hash: md5
       md5: 22cfbaa1f9968dc210f9b13762613b8e
@@ -111,7 +111,7 @@ stages:
     outs:
     - path: models
       hash: md5
-      md5: 024839fcea449b1026096a3939ccdf7b.dir
+      md5: 62b6da7132c97c36064e30fc5fdb1d8f.dir
       size: 417760885
       nfiles: 7
   evaluate:
@@ -124,7 +124,7 @@ stages:
       nfiles: 3
     - path: models
       hash: md5
-      md5: 024839fcea449b1026096a3939ccdf7b.dir
+      md5: 62b6da7132c97c36064e30fc5fdb1d8f.dir
       size: 417760885
       nfiles: 7
     - path: src/evaluate.py
@@ -133,8 +133,8 @@ stages:
       size: 4864
     - path: src/features.py
       hash: md5
-      md5: f3bdbbef51aa63884a2ca3b2152ef407
-      size: 4698
+      md5: 5317115eda379527c6a51b8098a0ff1c
+      size: 4783
     - path: src/predictor.py
       hash: md5
       md5: 00d8b674e9911fc728a2b710048e3565
@@ -155,8 +155,8 @@ stages:
     outs:
     - path: metrics/eval.json
       hash: md5
-      md5: ca2246300b6cba742c2172f8a08407f5
-      size: 261
+      md5: 3888f67118c029c76a3431128e406187
+      size: 259
     - path: metrics/per_taste.txt
       hash: md5
       md5: 0bd71f3db0624eb934fcaa06df1be1a5
@@ -166,12 +166,12 @@ stages:
     deps:
     - path: metrics/baseline.json
       hash: md5
-      md5: 7fb2b353ea6ff9fc505813df133d4403
+      md5: f92a6a593c3704e56ab05765c7ff9b6c
       size: 191
     - path: metrics/eval.json
       hash: md5
-      md5: ca2246300b6cba742c2172f8a08407f5
-      size: 261
+      md5: 3888f67118c029c76a3431128e406187
+      size: 259
     - path: src/gate.py
       hash: md5
       md5: 4f1e55372f1cbd21d5bf8626ef7147c9

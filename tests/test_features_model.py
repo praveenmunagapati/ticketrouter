@@ -1,3 +1,6 @@
+import ast
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -76,3 +79,16 @@ def test_balanced_class_weights():
     w = compute_balanced_class_weights(labels, num_classes=len(TASTE_LABELS))
     assert w.shape == (5,)
     assert w[3] > w[2]
+
+
+def test_serving_modules_have_no_heavy_top_level_imports():
+    forbidden = {"pandas", "torch", "transformers", "xgboost", "mlflow", "dvc", "evidently", "sklearn"}
+    for path in ["src/features.py", "src/predictor.py", "app/main.py"]:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        top_imports = set()
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                top_imports.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_imports.add(node.module.split(".")[0])
+        assert not (top_imports & forbidden), f"{path} imports {top_imports & forbidden} at top level"

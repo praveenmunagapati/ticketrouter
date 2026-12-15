@@ -4,5 +4,5 @@
   "macro_precision": 0.96,
   "macro_recall": 0.95,
   "macro_auroc": 0.985,
-  "train_seconds": 1.0620274543762207
+  "train_seconds": 0.5831408500671387
 }

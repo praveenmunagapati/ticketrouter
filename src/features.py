@@ -8,11 +8,14 @@ Provides:
   * molecule_stats: non-sensitive structural telemetry (length, atom count, molecular weight) for drift monitoring.
 """
 import random
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Descriptors, rdFingerprintGenerator
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -60,16 +63,18 @@ def randomize_smiles(smiles: str, n: int = 10, seed: int | None = None) -> list[
 
 
 def augment_dataframe(
-    df: pd.DataFrame,
+    df: "pd.DataFrame",
     factor: int = 10,
     smiles_col: str = "smiles",
     seed: int = 42,
-) -> pd.DataFrame:
+) -> "pd.DataFrame":
     """Expand each molecule into up to `factor` unique random SMILES, preserving all metadata columns.
 
     Fixes the original FART_Models.ipynb Cell 5 bug where looping over taste categories
     inadvertently duplicated non-matching rows multiple times.
     """
+    import pandas as pd
+
     rng = random.Random(seed)
     rows: list[dict] = []
     for row in df.to_dict(orient="records"):
