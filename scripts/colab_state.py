@@ -1,24 +1,13 @@
-"""Keep work that is NOT in git alive between Colab sessions, using Google Drive.
+"""Persist work that is NOT in git between Google Colab sessions using Google Drive.
 
-A Colab runtime forgets every file when it disconnects. Code goes to GitHub (git push);
-everything else that matters lives here:
-  mlflow.db       MLflow runs + model registry (@champion)
-  mlruns/         MLflow artifacts (logged models, files)
-  .dvc/cache/     DVC's copy of data and models, so `dvc repro` can skip finished stages
-  models/         the latest trained model
-  data/prepared/  the prepared train/test CSVs
-
-  python scripts/colab_state.py save      # end of every session (and before a long break)
-  python scripts/colab_state.py restore   # start of every session, after cloning
-
-MLflow stores absolute paths, so always clone the repo to the same place:
-/content/ticketrouter (the session notebook does this).
+  python scripts/colab_state.py save      # end of every session
+  python scripts/colab_state.py restore   # start of every session after cloning
 """
 import argparse
 import shutil
 from pathlib import Path
 
-ITEMS = ["mlflow.db", "mlruns", ".dvc/cache", "models", "data/prepared"]
+ITEMS = ["mlflow.db", "mlruns", ".dvc/cache", "models", "data/raw", "data/prepared", "metrics"]
 DEFAULT_DRIVE = "/content/drive/MyDrive/ticketrouter_state"
 
 

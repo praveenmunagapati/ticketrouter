@@ -1,94 +1,79 @@
-# TicketRouter — paper to production in one week
+# FART MLOps — Chemical Language Model for Molecular Taste Prediction
 
-Reference implementation for the **FDE Paper-to-Production Workshop**.
-It reimplements **fastText** ([Joulin et al., 2016, *Bag of Tricks for Efficient Text Classification*](https://arxiv.org/abs/1607.01759))
-in PyTorch, adapts it to customer-support ticket routing, and ships it as a monitored API using only open-source tools.
+End-to-end **Paper-to-Production** reproduction and MLOps pipeline for **FART (Flavor Analysis and Recognition Transformer)** ([Zimmermann et al., *npj Science of Food* 2025, 9:122](https://doi.org/10.1038/s41538-025-00474-z)), including the 2026 *Matters Arising* sanitized benchmark ([Burns et al., *npj Science of Food* 2026, 10:395](https://github.com/jacksonburns/zimmermann_et_al_matters_arising)) and FART's alternate standardization robustness test.
 
 ```
-paper ─► reproduce (AG News) ─► adapt (support tickets) ─► gate + registry ─► API ─► Docker ─► CI ─► deploy ─► drift monitoring
+paper (FART) ─► reproduce (FartDB + 10x SMILES aug) ─► adapt (Matters Arising sanitized) ─► gate + MLflow registry ─► ONNX FastAPI ─► Docker ─► CI ─► deploy ─► drift monitoring
 ```
 
-## Repo map
+## Repo Map
 
-| Path | What it is | Day |
-|---|---|---|
-| `docs/paper_card.md` | Template: turn the paper into an implementation spec | 1 |
-| `params.yaml` | Every tunable setting (data source, n-grams, h, lr, gate) | 1–3 |
-| `dvc.yaml` | Pipeline: prepare → baseline → train → evaluate → gate | 1–3 |
-| `src/prepare.py` | Download data, write `data/prepared/{train,test}.csv` | 1 |
-| `src/features.py` | Tokeniser, vocabulary, hashed bigrams (paper §2.2) | 2 |
-| `src/model.py` | fastText model: `EmbeddingBag(mean)` → `Linear` (paper §2, Fig. 1) | 2 |
-| `src/baseline.py` | TF-IDF + logistic regression baseline | 2 |
-| `src/train.py` | SGD + linear LR decay, MLflow logging, pyfunc model | 2 |
-| `src/evaluate.py` | Accuracy, macro-F1, per-queue report, latency | 3 |
-| `src/gate.py` | Release gate + MLflow registry (`@champion` alias) | 3 |
-| `src/predictor.py` | NumPy-only inference (serving needs no PyTorch) | 4 |
-| `app/main.py` | FastAPI: `/`, `/health`, `/predict`, `/docs` | 4 |
-| `tests/` | Unit, API and behavioural tests | 4 |
-| `Dockerfile` | Small serving image, no PyTorch (`$PORT`, default 7860) | 4 |
-| `.github/workflows/ci.yml` | Lint → test → train on sample → gate → build → smoke test | 4 |
-| `deploy/push_to_render.py` | Deploy `@champion` to Render (free) via a `deploy` branch | 5 |
-| `deploy/push_to_space.py` | Optional: Hugging Face Docker Space (needs PRO since mid-2026) | 5 |
-| `monitoring/` | Traffic simulator + Evidently drift report | 5 |
-| `scripts/make_sample.py` | Builds the synthetic offline sample (CI / no-internet labs) | — |
-| `scripts/colab_state.py` | Save/restore MLflow, DVC cache and models to Google Drive between Colab sessions | 1–5 |
-| `notebooks/ticketrouter_session.ipynb` | Colab notebook for every session: start, work helpers, end | 1–5 |
+| Path | What it is |
+|---|---|
+| `docs/paper_card.md` | Implementation spec, Table 1 numbers, and paper-vs-notebook discrepancies |
+| `docs/brief.md` | Problem statement, class-imbalance findings, and evaluation requirements |
+| `docs/model_card.md` | Data sources, metrics, known limitations (`umami` support, pKa sour heuristic) |
+| `docs/runbook.md` | Production operations: deploy, rollback via `@champion`, drift checks |
+| `params.yaml` | All pipeline parameters (`data.source`, SMILES augmentation, ChemBERTa hyperparams, gate) |
+| `dvc.yaml` | 5-stage DVC pipeline: `prepare` → `baseline` → `train` → `evaluate` → `gate` |
+| `src/prepare.py` | Downloads & prepares `fart`, `fart_sanitized`, `fart_alt`, or `sample` into `data/prepared/{train,val,test}.csv` |
+| `src/features.py` | RDKit SMILES canonicalization, 10x random SMILES enumeration, Morgan fingerprints (1024-bit, r=2) |
+| `src/model.py` | ChemBERTa (`RobertaForSequenceClassification`), optional `WeightedTrainer`, ONNX export |
+| `src/baseline.py` | XGBoost + 1024-bit Morgan fingerprint baseline (Table 1) |
+| `src/train.py` | Fine-tunes ChemBERTa, logs per-epoch metrics to MLflow, exports ONNX + HF + pyfunc |
+| `src/evaluate.py` | Accuracy, Macro-F1, Macro-AUROC, per-taste report (`metrics/per_taste.txt`), optional 10-vote confidence mode |
+| `src/gate.py` | Automated release gate (accuracy, macro-F1, baseline gap) + MLflow `@champion` registration |
+| `src/predictor.py` | PyTorch-free serving inference using **ONNX Runtime + `tokenizers` + RDKit** |
+| `app/main.py` | FastAPI service: `/`, `/health`, `/predict`, `/docs` with RDKit SMILES validation & structural telemetry logging |
+| `tests/` | Unit, API, ONNX-vs-PyTorch parity, and chemical taste behavioural tests |
+| `Dockerfile` | PyTorch-free slim serving image (`$PORT`, default 7860) |
+| `.github/workflows/ci.yml` | Lint → unit tests → fast sample `dvc repro` → API tests → Docker build → container smoke test |
+| `deploy/` | Stage `@champion` from MLflow and push to Render (`deploy` branch) or HF Spaces |
+| `monitoring/` | Traffic simulator (`--drift` sends large out-of-distribution molecules) + Evidently drift report |
+| `scripts/make_sample.py` | Generates `data/sample_molecules.csv` (250 valid molecules across 5 taste classes for offline/CI runs) |
+| `scripts/colab_state.py` | Saves/restores `mlflow.db`, `mlruns`, `.dvc/cache`, `models`, `data/`, `metrics` to Google Drive |
+| `notebooks/fart_colab_reproduction.ipynb` | Complete Google Colab reproduction & MLOps workbook (T4 GPU reproduction + Matters Arising + serving) |
+| `notebooks/ticketrouter_session.ipynb` | Workshop session notebook (updated for FART Colab A→B→C workflow) |
 
-## Working in Google Colab (workshop default)
+## Reproducing the Paper in Google Colab (Recommended)
 
-Open `notebooks/ticketrouter_session.ipynb` in Colab (File → Open notebook → GitHub, or upload it) and use it for every session:
+Open **`notebooks/fart_colab_reproduction.ipynb`** in Google Colab (`Runtime -> Change runtime type -> T4 GPU`) or **`notebooks/ticketrouter_session.ipynb`**:
 
-* **A. Start:** mount Drive → clone/pull the repo into `/content/ticketrouter` with a GitHub token from Colab Secrets → install → `python scripts/colab_state.py restore`.
-* **B. Work:** write files with `%%writefile path`, run commands with `!dvc repro`, `!pytest -q`. Helper cells show MLflow runs as a table, open the MLflow UI, and start the API with a browser link.
-* **C. End:** `python scripts/colab_state.py save` (MLflow runs, registry, DVC cache, models → Drive), then commit and push to GitHub.
+1. **Mount Drive & Clone/Pull Repo:** Set `GITHUB_TOKEN` in Colab Secrets, run Section A to clone/pull into `/content/ticketrouter` and restore state via `python scripts/colab_state.py restore`.
+2. **Smoke Check (`sample`):** Run `!dvc repro` on `data.source: sample` (~30s) to verify the full 5-stage pipeline.
+3. **Reproduce FART Canonical (`fart`):** Set `data.source: fart`, `features.augmentation: false`, `train.epochs: 20`, `train.lr: 1e-5`, then `!dvc repro`.
+4. **Reproduce FART Augmented + Confidence (`fart`):** Set `features.augmentation: true`, `features.augment_eval: true`, `train.epochs: 2`, `eval.confidence_voting: true`, then `!dvc repro`.
+5. **Matters Arising Comparison (`fart_sanitized`):** Set `data.source: fart_sanitized` and compare XGBoost vs FART in MLflow.
+6. **Save State & Push:** Run `python scripts/colab_state.py save` and push code changes to GitHub.
 
-Colab cannot run Docker: the image is built and smoke-tested by GitHub Actions (CI) and by Render on deploy.
-
-## Quick start (laptop, CPU only)
+## Quick Start (Local CPU / CI Mode)
 
 ```bash
-python -m venv .venv && source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 
-git init && dvc init && git add -A && git commit -m "start"   # skip if cloned
-
-# 1. Smoke run on the synthetic sample (about 1 minute)
+# 1. Smoke run on synthetic sample (data.source: sample)
 dvc repro
 dvc metrics show
 
-# 2. Reproduce the paper: set data.source: ag_news in params.yaml
-#    (target: 92.5% with h=10 + bigrams, 91.5% without bigrams; paper Table 1)
-dvc repro
-
-# 3. Customer domain: set data.source: tickets in params.yaml
-dvc repro
-dvc metrics diff                 # compare with the previous commit
-
-# Look at every run
+# 2. Inspect runs in MLflow
 mlflow ui --backend-store-uri sqlite:///mlflow.db     # http://localhost:5000
 
-# Serve
+# 3. Serve the ONNX API locally
 uvicorn app.main:app --reload --port 8000             # http://localhost:8000 and /docs
 pytest -q
 
-# Monitor
-python -m monitoring.simulate_traffic --n 200
-python -m monitoring.simulate_traffic --n 200 --drift
-python -m monitoring.drift_report --tail 200          # writes reports/drift.html
-
-# Deploy to Render (free): stage, inspect, push to the `deploy` branch
-python -m deploy.push_to_render --dry-run && ls -R build/render
-python -m deploy.push_to_render
-# First time only: Render dashboard -> New -> Blueprint -> pick this repo, branch `deploy`
+# 4. Run drift monitoring
+python -m monitoring.simulate_traffic --n 150
+python -m monitoring.simulate_traffic --n 150 --drift
+python -m monitoring.drift_report --tail 150          # writes reports/drift.html
 ```
 
 ## Notes
-
-* **Data sources.** `ag_news` = `fancyzhx/ag_news`; `tickets` = `Tobi-Bueck/customer-support-tickets` (CC BY-NC 4.0, non-commercial use);
-  `sample` = 1,200 synthetic template tickets for CI and offline labs. Both models reach 100% on the sample: it checks that the pipeline works, not that the model is good.
-* **Learning rate.** The paper updates after every example. We train in mini-batches and **sum** the loss over the batch, which keeps the paper's per-example step size, so its learning rates (0.05–0.5) still apply.
-* **Hashing.** Bigrams are hashed with `zlib.crc32`, not Python's `hash()`, which changes between processes and would silently break a saved model.
-* **Buckets.** The paper uses 10M buckets; we default to 200k to keep the model about 8 MB. Try both and compare the result in MLflow.
-* **Serving without PyTorch.** Training saves `models/weights.npz`; the API averages embedding rows and applies the linear layer in NumPy. The server uses about 90 MB of RAM (with PyTorch: over 500 MB), so it fits Render's free 512 MB instance. `test_numpy_matches_pytorch` checks both give the same probabilities.
-* **MLflow.** Runs and the model registry live in `mlflow.db` (SQLite). Set `MLFLOW_TRACKING_URI` to share one server across a team.
+- **PyTorch-free serving:** `src/train.py` exports the fine-tuned ChemBERTa model to `models/model.onnx` alongside `models/tokenizer/tokenizer.json`. Both `src/evaluate.py` and `app/main.py` run via `src/predictor.py` (`onnxruntime` + `tokenizers` + `rdkit`), eliminating PyTorch and `transformers` from `requirements-serve.txt` and `Dockerfile`. `tests/test_api.py::test_onnx_matches_pytorch` verifies ONNX and PyTorch probabilities match.
+- **Data sources (`params.yaml -> data.source`):**
+  - `sample`: 250 RDKit-validated molecules (`data/sample_molecules.csv`) for CI and offline checks.
+  - `fart`: Official FartDB splits from `fart-lab/fart` (10,517 train / 2,254 val / 2,254 test).
+  - `fart_sanitized`: Cleaned dataset from the 2026 *Matters Arising* (`JacksonBurns/zimmermann_et_al_matters_arising`, 12,486 molecules).
+  - `fart_alt`: FART authors' alternate standardization dataset (14,810 molecules / 2,237 cleaned test).

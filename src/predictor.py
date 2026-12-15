@@ -1,37 +1,117 @@
-"""Load the saved model once and predict, using NumPy only.
+"""PyTorch-free inference engine for FART using ONNX Runtime + Rust tokenizers + RDKit.
 
-Training needs PyTorch; serving does not. At prediction time fastText is just
-"average some embedding rows, multiply by one matrix, softmax", so the API runs on
-NumPy. That keeps the Docker image small and the server under ~100 MB of RAM,
-which matters on free hosting (Render's free instance has 512 MB).
-tests/test_api.py::test_numpy_matches_pytorch checks both give the same answer.
+Serving requires NO PyTorch and NO HuggingFace Transformers, keeping the serving
+Docker image slim and memory usage low while guaranteeing identical logits to the
+fine-tuned ChemBERTa checkpoint (`tests/test_api.py::test_onnx_matches_pytorch`).
 """
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
 
-from src.features import Featurizer
+from src.features import canonicalize_smiles, randomize_smiles
+
+
+def resolve_model_dir(model_dir: str | Path = "models") -> Path:
+    p = Path(model_dir)
+    if (p / "serving" / "model.onnx").exists():
+        return p / "serving"
+    return p
 
 
 class Predictor:
-    def __init__(self, model_dir="models"):
-        d = Path(model_dir)
-        self.config = json.load(open(d / "config.json"))
-        self.labels = self.config["labels"]
-        self.feat = Featurizer.load(d / "featurizer.json")
-        w = np.load(d / "weights.npz")
-        self.emb, self.fc_w, self.fc_b = w["embedding"], w["fc_weight"], w["fc_bias"]
+    def __init__(self, model_dir: str | Path = "models"):
+        d = resolve_model_dir(model_dir)
+        self.model_dir = d
+        with open(d / "config.json") as f:
+            self.config = json.load(f)
+        self.labels: list[str] = self.config["labels"]
+        self.max_length: int = int(self.config.get("max_length", 256))
+        self.pad_id: int = int(self.config.get("pad_token_id", 1))
+        self.pad_token: str = str(self.config.get("pad_token", "<pad>"))
 
-    def predict_proba(self, texts: list[str]) -> np.ndarray:
-        hidden = np.stack([self.emb[self.feat.transform_one(t)].mean(axis=0) for t in texts])
-        logits = hidden @ self.fc_w.T + self.fc_b
-        logits -= logits.max(axis=1, keepdims=True)          # numerically stable softmax
-        e = np.exp(logits)
-        return e / e.sum(axis=1, keepdims=True)
+        self.tokenizer = Tokenizer.from_file(str(d / "tokenizer" / "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=self.max_length)
+        self.tokenizer.enable_padding(pad_id=self.pad_id, pad_token=self.pad_token)
 
-    def predict(self, text: str, k: int = 3) -> dict:
-        probs = self.predict_proba([text])[0]
-        top = np.argsort(-probs)[: min(k, len(self.labels))]
-        ranked = [{"queue": self.labels[i], "score": round(float(probs[i]), 4)} for i in top]
-        return {"queue": ranked[0]["queue"], "confidence": ranked[0]["score"], "top_k": ranked}
+        onnx_file = self.config.get("onnx_file", "model.onnx")
+        opts = ort.SessionOptions()
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self.session = ort.InferenceSession(
+            str(d / onnx_file), sess_options=opts, providers=["CPUExecutionProvider"]
+        )
+
+    def _encode_batch(self, smiles_list: list[str]) -> tuple[np.ndarray, np.ndarray]:
+        encs = self.tokenizer.encode_batch(smiles_list)
+        input_ids = np.array([e.ids for e in encs], dtype=np.int64)
+        attention_mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+        return input_ids, attention_mask
+
+    def predict_proba(
+        self, smiles_list: list[str], batch_size: int = 32, canonicalize: bool = True
+    ) -> np.ndarray:
+        if not smiles_list:
+            return np.empty((0, len(self.labels)), dtype=np.float32)
+
+        inputs: list[str] = []
+        for s in smiles_list:
+            if canonicalize:
+                canon = canonicalize_smiles(s)
+                if canon is None:
+                    raise ValueError(f"Invalid SMILES string: {s!r}")
+                inputs.append(canon)
+            else:
+                inputs.append(str(s).strip())
+
+        all_probs: list[np.ndarray] = []
+        for i in range(0, len(inputs), batch_size):
+            batch = inputs[i : i + batch_size]
+            input_ids, attention_mask = self._encode_batch(batch)
+            logits = self.session.run(
+                ["logits"],
+                {"input_ids": input_ids, "attention_mask": attention_mask},
+            )[0]
+            logits = logits - logits.max(axis=1, keepdims=True)
+            exp = np.exp(logits)
+            all_probs.append(exp / exp.sum(axis=1, keepdims=True))
+        return np.vstack(all_probs)
+
+    def predict(self, smiles: str, k: int = 5, ensemble_n: int = 0) -> dict:
+        canon = canonicalize_smiles(smiles)
+        if canon is None:
+            raise ValueError(f"Invalid SMILES string: {smiles!r}")
+
+        if ensemble_n > 1:
+            variants = randomize_smiles(canon, n=ensemble_n)
+            probs_mat = self.predict_proba(variants, batch_size=max(32, len(variants)), canonicalize=False)
+            probs = probs_mat.mean(axis=0)
+            votes = Counter(int(i) for i in probs_mat.argmax(axis=1))
+            top_id, top_votes = votes.most_common(1)[0]
+            consensus = top_votes == len(variants)
+            vote_info = {
+                "consensus": bool(consensus),
+                "vote_count": int(top_votes),
+                "ensemble_size": int(len(variants)),
+            }
+        else:
+            probs = self.predict_proba([canon], canonicalize=False)[0]
+            vote_info = {
+                "consensus": True,
+                "vote_count": 1,
+                "ensemble_size": 1,
+            }
+
+        top_idx = np.argsort(-probs)[: min(k, len(self.labels))]
+        ranked = [{"taste": self.labels[i], "score": round(float(probs[i]), 4)} for i in top_idx]
+        prob_map = {self.labels[i]: round(float(probs[i]), 4) for i in range(len(self.labels))}
+        return {
+            "taste": ranked[0]["taste"],
+            "confidence": ranked[0]["score"],
+            "canonical_smiles": canon,
+            "probabilities": prob_map,
+            "top_k": ranked,
+            **vote_info,
+        }
