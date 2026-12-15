@@ -5,7 +5,9 @@ Automatically applies INT8 dynamic quantization if a staged ONNX file exceeds 95
 so the bundle stays under GitHub's 100 MB file limit and fits Render's 512 MB free tier.
 """
 import json
+import os
 import shutil
+import stat
 from pathlib import Path
 
 import mlflow
@@ -32,10 +34,18 @@ def _ensure_github_safe_onnx(serving_dir: Path) -> None:
         cfg_path.write_text(json.dumps(cfg, indent=2))
 
 
+def _force_rmtree(path: Path) -> None:
+    def _onexc(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    shutil.rmtree(path, onexc=_onexc)
+
+
 def stage(dest: Path, alias: str = "champion") -> Path:
     setup_mlflow()
     if dest.exists():
-        shutil.rmtree(dest)
+        _force_rmtree(dest)
     (dest / "src").mkdir(parents=True)
 
     local = Path(mlflow.artifacts.download_artifacts(f"models:/{MODEL_NAME}@{alias}"))
