@@ -90,4 +90,6 @@ def test_onnx_matches_pytorch():
         expected = torch.softmax(hf_model(**inputs).logits, dim=1).numpy()
 
     actual = predictor.predict_proba(smiles, canonicalize=False)
-    assert np.allclose(actual, expected, atol=1e-4)
+    atol = 0.05 if cfg.get("quantized_onnx", False) else 1e-4
+    assert np.allclose(actual, expected, atol=atol)
+    assert np.array_equal(actual.argmax(axis=1), expected.argmax(axis=1))

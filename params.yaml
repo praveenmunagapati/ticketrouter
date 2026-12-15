@@ -40,6 +40,7 @@ train:
   weight_decay: 0.01        # paper: 0.01
   class_weights: false      # true = inverse-frequency CrossEntropyLoss weights (CustomTrainer)
   fp16: true                # enabled automatically when CUDA is available
+  quantize_onnx: true       # INT8 dynamic quantization: ~80 MB (<100 MB GitHub limit, ~240 MB RAM on Render)
   seed: 42
   max_steps: -1             # >0 caps training steps (useful for quick smoke tests)
 

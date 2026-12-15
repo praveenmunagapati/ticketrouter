@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from onnxruntime.quantization import QuantType, quantize_dynamic
 from sklearn.utils.class_weight import compute_class_weight
 from torch import nn
 from transformers import AutoModelForSequenceClassification, Trainer
@@ -60,8 +61,14 @@ class _OnnxWrapper(nn.Module):
         return self.model(input_ids=input_ids, attention_mask=attention_mask).logits
 
 
-def export_to_onnx(hf_model: nn.Module, tokenizer, onnx_path: Path, max_length: int = 256) -> Path:
-    """Export fine-tuned ChemBERTa to ONNX so serving requires no PyTorch or Transformers."""
+def export_to_onnx(
+    hf_model: nn.Module,
+    tokenizer,
+    onnx_path: Path,
+    max_length: int = 256,
+    quantize: bool = True,
+) -> Path:
+    """Export fine-tuned ChemBERTa to ONNX (with optional INT8 quantization for Render/GitHub)."""
     onnx_path = Path(onnx_path)
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     cpu_model = hf_model.to("cpu").eval()
@@ -74,10 +81,11 @@ def export_to_onnx(hf_model: nn.Module, tokenizer, onnx_path: Path, max_length: 
         max_length=max_length,
         return_tensors="pt",
     )
+    raw_path = onnx_path.with_suffix(".fp32.onnx") if quantize else onnx_path
     torch.onnx.export(
         wrapper,
         (sample["input_ids"], sample["attention_mask"]),
-        str(onnx_path),
+        str(raw_path),
         input_names=["input_ids", "attention_mask"],
         output_names=["logits"],
         dynamic_axes={
@@ -89,4 +97,7 @@ def export_to_onnx(hf_model: nn.Module, tokenizer, onnx_path: Path, max_length: 
         do_constant_folding=True,
         dynamo=False,
     )
+    if quantize:
+        quantize_dynamic(str(raw_path), str(onnx_path), weight_type=QuantType.QInt8)
+        raw_path.unlink(missing_ok=True)
     return onnx_path

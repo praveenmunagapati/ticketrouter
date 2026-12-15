@@ -186,7 +186,10 @@ def main():
 
         trainer.model.save_pretrained(HF_DIR)
         tokenizer.save_pretrained(SERVE_DIR / "tokenizer")
-        onnx_path = export_to_onnx(trainer.model, tokenizer, SERVE_DIR / "model.onnx", max_length=max_len)
+        quantize = bool(tp.get("quantize_onnx", True))
+        onnx_path = export_to_onnx(
+            trainer.model, tokenizer, SERVE_DIR / "model.onnx", max_length=max_len, quantize=quantize
+        )
 
         config = {
             "labels": TASTE_LABELS,
@@ -197,6 +200,7 @@ def main():
             "mlflow_run_id": run.info.run_id,
             "data_source": dp["source"],
             "augmentation": bool(fp.get("augmentation", False)),
+            "quantized_onnx": quantize,
             "onnx_file": onnx_path.name,
         }
         with open(SERVE_DIR / "config.json", "w") as f:

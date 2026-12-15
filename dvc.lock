@@ -81,12 +81,12 @@ stages:
       size: 793
     - path: src/model.py
       hash: md5
-      md5: c1139d1764670d2c15a463b2dcc7ae0c
-      size: 3435
+      md5: b50f9b5ec51062eced63ba01dd0e5cae
+      size: 3771
     - path: src/train.py
       hash: md5
-      md5: 45926a669c868d1ef75fa20d06f848a4
-      size: 8064
+      md5: ec0f4209f86f29bee8db4354c00c9aed
+      size: 8200
     params:
       params.yaml:
         features:
@@ -105,13 +105,14 @@ stages:
           weight_decay: 0.01
           class_weights: false
           fp16: true
+          quantize_onnx: true
           seed: 42
           max_steps: -1
     outs:
     - path: models
       hash: md5
-      md5: 86bfce6d4ff9382411683a6176a93c89.dir
-      size: 667823528
+      md5: 024839fcea449b1026096a3939ccdf7b.dir
+      size: 417760885
       nfiles: 7
   evaluate:
     cmd: python -m src.evaluate
@@ -123,8 +124,8 @@ stages:
       nfiles: 3
     - path: models
       hash: md5
-      md5: 86bfce6d4ff9382411683a6176a93c89.dir
-      size: 667823528
+      md5: 024839fcea449b1026096a3939ccdf7b.dir
+      size: 417760885
       nfiles: 7
     - path: src/evaluate.py
       hash: md5
@@ -154,8 +155,8 @@ stages:
     outs:
     - path: metrics/eval.json
       hash: md5
-      md5: d0c8e6c29e3785c0f1db5ab365ff5707
-      size: 260
+      md5: ca2246300b6cba742c2172f8a08407f5
+      size: 261
     - path: metrics/per_taste.txt
       hash: md5
       md5: 0bd71f3db0624eb934fcaa06df1be1a5
@@ -169,8 +170,8 @@ stages:
       size: 191
     - path: metrics/eval.json
       hash: md5
-      md5: d0c8e6c29e3785c0f1db5ab365ff5707
-      size: 260
+      md5: ca2246300b6cba742c2172f8a08407f5
+      size: 261
     - path: src/gate.py
       hash: md5
       md5: 4f1e55372f1cbd21d5bf8626ef7147c9
