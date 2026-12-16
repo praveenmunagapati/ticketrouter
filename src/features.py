@@ -1,120 +1,62 @@
-"""Molecular featurization & SMILES augmentation utilities for FART.
+"""Text -> integer ids, as described in fastText section 2.
 
-Provides:
-  * canonicalize_smiles: RDKit validation and canonicalization.
-  * randomize_smiles: non-canonical SMILES enumeration without duplicates (FART augmented).
-  * augment_dataframe: expands a prepared dataframe with up to N random SMILES per molecule.
-  * smiles_to_morgan_fp / batch_morgan_fps: 1024-bit Morgan fingerprints (radius 2) for baselines.
-  * molecule_stats: non-sensitive structural telemetry (length, atom count, molecular weight) for drift monitoring.
+Each text becomes a bag of ids:
+  * one id per known word (vocabulary built from the training set only), and
+  * one id per word bigram, hashed into a fixed number of buckets
+    (the "hashing trick", section 2.2), placed after the vocabulary ids.
 """
-import random
-from typing import TYPE_CHECKING
+import json
+import re
+import zlib
+from collections import Counter
 
-import numpy as np
-from rdkit import Chem, RDLogger
-from rdkit.Chem import Descriptors, rdFingerprintGenerator
-
-if TYPE_CHECKING:
-    import pandas as pd
-
-RDLogger.DisableLog("rdApp.*")
-
-TASTE_LABELS = ["bitter", "sour", "sweet", "umami", "undefined"]
-LABEL_TO_ID = {label: i for i, label in enumerate(TASTE_LABELS)}
-ID_TO_LABEL = {i: label for i, label in enumerate(TASTE_LABELS)}
+TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
-def canonicalize_smiles(smiles: str) -> str | None:
-    """Validate and return RDKit canonical SMILES, or None if invalid/empty."""
-    if not isinstance(smiles, str) or not smiles.strip():
-        return None
-    mol = Chem.MolFromSmiles(smiles.strip())
-    if mol is None:
-        return None
-    return Chem.MolToSmiles(mol, canonical=True)
+def tokenize(text: str) -> list[str]:
+    return TOKEN_RE.findall(str(text).lower())
 
 
-def randomize_smiles(smiles: str, n: int = 10, seed: int | None = None) -> list[str]:
-    """Generate up to `n` unique random (non-canonical) SMILES representations for a molecule.
-
-    Follows FART_Models.ipynb (originally from volkamerlab/maxsmi): generates candidate
-    random SMILES via RDKit `doRandom=True`, deduplicates while preserving order, and always
-    returns at least the canonical SMILES for single-atom / symmetric small molecules.
-    """
-    mol = Chem.MolFromSmiles(smiles.strip()) if isinstance(smiles, str) else None
-    if mol is None:
-        raise ValueError(f"Invalid SMILES: {smiles!r}")
-    if n <= 0:
-        return [Chem.MolToSmiles(mol, canonical=True)]
-
-    if seed is not None:
-        random.seed(seed)
-    # Oversample slightly to find up to `n` unique variants for small molecules
-    attempts = max(n * 2, n)
-    seen: dict[str, None] = {}
-    for _ in range(attempts):
-        variant = Chem.MolToSmiles(mol, canonical=False, doRandom=True)
-        seen.setdefault(variant, None)
-        if len(seen) >= n:
-            break
-    if not seen:
-        seen[Chem.MolToSmiles(mol, canonical=True)] = None
-    return list(seen.keys())[:n]
+def stable_hash(s: str) -> int:
+    # Python's built-in hash() changes between processes, so a model trained
+    # today would map bigrams to different rows tomorrow. crc32 is stable.
+    return zlib.crc32(s.encode("utf-8"))
 
 
-def augment_dataframe(
-    df: "pd.DataFrame",
-    factor: int = 10,
-    smiles_col: str = "smiles",
-    seed: int = 42,
-) -> "pd.DataFrame":
-    """Expand each molecule into up to `factor` unique random SMILES, preserving all metadata columns.
+class Featurizer:
+    UNK = 0  # id 0 is reserved for unknown words
 
-    Fixes the original FART_Models.ipynb Cell 5 bug where looping over taste categories
-    inadvertently duplicated non-matching rows multiple times.
-    """
-    import pandas as pd
+    def __init__(self, vocab: dict[str, int], ngrams: int = 2, buckets: int = 200_000):
+        self.vocab = vocab
+        self.ngrams = ngrams
+        self.buckets = buckets
 
-    rng = random.Random(seed)
-    rows: list[dict] = []
-    for row in df.to_dict(orient="records"):
-        smi = str(row[smiles_col])
-        variants = randomize_smiles(smi, n=factor, seed=rng.randint(0, 2**31 - 1))
-        for v in variants:
-            new_row = dict(row)
-            new_row["input_smiles"] = v
-            rows.append(new_row)
-    return pd.DataFrame(rows)
+    @classmethod
+    def fit(cls, texts, ngrams=2, min_count=2, buckets=200_000):
+        counts = Counter(tok for t in texts for tok in tokenize(t))
+        words = sorted(w for w, c in counts.items() if c >= min_count)
+        vocab = {w: i + 1 for i, w in enumerate(words)}
+        return cls(vocab, ngrams, buckets)
 
+    @property
+    def num_embeddings(self) -> int:
+        extra = self.buckets if self.ngrams >= 2 else 0
+        return len(self.vocab) + 1 + extra
 
-def smiles_to_morgan_fp(smiles: str, n_bits: int = 1024, radius: int = 2) -> np.ndarray:
-    """Convert one SMILES string into a binary Morgan fingerprint numpy array."""
-    mol = Chem.MolFromSmiles(smiles.strip()) if isinstance(smiles, str) else None
-    if mol is None:
-        return np.zeros(n_bits, dtype=np.float32)
-    gen = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
-    return gen.GetFingerprintAsNumPy(mol).astype(np.float32)
+    def transform_one(self, text: str) -> list[int]:
+        toks = tokenize(text)
+        ids = [self.vocab.get(t, self.UNK) for t in toks]
+        if self.ngrams >= 2:
+            offset = len(self.vocab) + 1
+            ids += [offset + stable_hash(a + " " + b) % self.buckets for a, b in zip(toks, toks[1:])]
+        return ids or [self.UNK]
 
+    def save(self, path):
+        with open(path, "w") as f:
+            json.dump({"vocab": self.vocab, "ngrams": self.ngrams, "buckets": self.buckets}, f)
 
-def batch_morgan_fps(smiles_list: list[str], n_bits: int = 1024, radius: int = 2) -> np.ndarray:
-    """Convert a list of SMILES strings into a 2-D float32 array of Morgan fingerprints."""
-    gen = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
-    out = np.zeros((len(smiles_list), n_bits), dtype=np.float32)
-    for i, smi in enumerate(smiles_list):
-        mol = Chem.MolFromSmiles(str(smi).strip())
-        if mol is not None:
-            out[i] = gen.GetFingerprintAsNumPy(mol)
-    return out
-
-
-def molecule_stats(smiles: str) -> dict[str, float | int]:
-    """Extract structural telemetry (no sensitive customer data) for drift monitoring."""
-    smi = str(smiles).strip()
-    mol = Chem.MolFromSmiles(smi)
-    if mol is None:
-        return {"smiles_length": len(smi), "atom_count": 0, "mol_weight": 0.0}
-    return {
-        "smiles_length": len(smi),
-        "atom_count": int(mol.GetNumAtoms()),
-        "mol_weight": round(float(Descriptors.MolWt(mol)), 2),
-    }
+    @classmethod
+    def load(cls, path):
+        with open(path) as f:
+            d = json.load(f)
+        return cls(d["vocab"], d["ngrams"], d["buckets"])

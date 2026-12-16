@@ -1,18 +1,25 @@
-"""Deploy the @champion FART model to Render (free web service) via the `deploy` branch.
+"""Deploy the @champion model to Render (free web service).
 
-  python -m deploy.push_to_render --dry-run
-  python -m deploy.push_to_render
+  python -m deploy.push_to_render --dry-run     # stage build/render/ and inspect it
+  python -m deploy.push_to_render               # push it to the `deploy` branch on GitHub
+
+How it works:
+  1. stages models:/ticket-router@champion + the serving code + Dockerfile + render.yaml
+     into build/render/,
+  2. force-pushes that folder as the only commit on the `deploy` branch of your GitHub repo.
+A Render web service connected to that branch rebuilds and redeploys on every push.
+The model files never go into `main`; `main` stays code only.
 """
 import argparse
 import subprocess
 from pathlib import Path
 
-from deploy.stage import MODEL_NAME, stage
+from deploy.stage import stage
 
 DEST = Path("build/render")
-RENDER_YAML = f"""services:
+RENDER_YAML = """services:
   - type: web
-    name: {MODEL_NAME}
+    name: ticketrouter
     runtime: docker
     plan: free
     branch: deploy
@@ -39,14 +46,13 @@ def main():
         print(f"staged {DEST}/ (dry run, nothing pushed)")
         return
 
-    remote = args.remote or subprocess.run(
-        ["git", "remote", "get-url", "origin"], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    remote = args.remote or subprocess.run(["git", "remote", "get-url", "origin"], check=True,
+                                           capture_output=True, text=True).stdout.strip()
     git("init", "-q")
     git("checkout", "-q", "-b", args.branch)
     git("add", "-A")
-    git("-c", "user.name=deploy-bot", "-c", "user.email=deploy@localhost", "commit", "-q", "-m",
-        f"deploy {MODEL_NAME}@{args.alias}")
+    git("-c", "user.name=deploy-bot", "-c", "user.email=deploy@localhost",
+        "commit", "-q", "-m", f"deploy ticket-router@{args.alias}")
     git("push", "--force", remote, f"{args.branch}:{args.branch}")
     print(f"pushed to {remote} branch '{args.branch}'. Render will rebuild and redeploy.")
 

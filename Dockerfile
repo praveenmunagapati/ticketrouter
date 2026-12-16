@@ -1,24 +1,19 @@
-# Serving image: FastAPI + ONNX Runtime + ChemBERTa ONNX bundle (no PyTorch, no Transformers).
-# Train first (`dvc repro`) or stage from MLflow (`python -m deploy.push_to_render --dry-run`).
+# Serving image: the API + the trained model in models/. Train first (dvc repro).
+# No PyTorch here: serving uses NumPy, so the image is small and fits free hosting.
 FROM python:3.12-slim
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-
-# System libs required by RDKit wheels on Debian slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libxrender1 \
-    libxext6 \
-    libexpat1 \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-serve.txt .
 RUN pip install --no-cache-dir -r requirements-serve.txt
 
 COPY src/__init__.py src/features.py src/predictor.py src/
 COPY app/ app/
-COPY models/serving/ models/
+COPY models/ models/
 
+# Render sets $PORT (default 10000); locally and on Hugging Face it falls back to 7860.
+# Runs as non-root user 1000.
 RUN useradd -m -u 1000 user && mkdir -p logs && chown -R user /app
 USER user
 EXPOSE 7860

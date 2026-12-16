@@ -6,7 +6,6 @@ mlartifacts/
 mlflow.db
 logs/
 reports/
-/data/raw
 /data/prepared
 /models
 build/
