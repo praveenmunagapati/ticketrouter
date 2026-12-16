@@ -1,0 +1,14 @@
+{
+  "labels": [
+    "Billing and Payments",
+    "Customer Service",
+    "IT Support",
+    "Product Support",
+    "Sales and Pre-Sales",
+    "Technical Support"
+  ],
+  "dim": 10,
+  "num_embeddings": 200178,
+  "mlflow_run_id": "95864671863a4c399997af90e8756806",
+  "data_source": "sample"
+}
