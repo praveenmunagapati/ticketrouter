@@ -1,6 +1,6 @@
 {
   "accuracy": 1.0,
   "macro_f1": 1.0,
-  "ms_per_ticket": 0.07369720710898345,
+  "ms_per_ticket": 0.06196296439980561,
   "n_test": 212
 }
